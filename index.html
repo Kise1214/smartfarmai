@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 스마트팜</title>
+<meta name="description" content="아두이노 센서값을 랜덤 포레스트로 분석해 출력을 제어하는 웹 프로그램">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 29V15M16 18C7 18 5 12 5 6c8 0 11 4 11 12zM16 15c0-7 4-10 11-10 0 6-3 10-11 10z' fill='%2347a05f' stroke='%231f6b3a' stroke-width='2'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>AI 스마트팜</h1>
+    <p id="status" class="status" role="status"></p>
+  </div>
+  <div class="connect">
+    <button id="connect" class="primary">아두이노 연결</button>
+    <button id="disconnect" hidden>연결 끊고 데모로</button>
+  </div>
+</header>
+<p id="notice" class="notice" hidden></p>
+
+<main>
+  <section class="flow" aria-label="실시간 판단 과정">
+    <div class="step">
+      <h2>센서값</h2>
+      <dl class="readings">
+        <div><dt>토양 수분</dt><dd id="soil">-</dd><dd class="sub" id="soilSub"></dd></div>
+        <div><dt>조도</dt><dd id="light">-</dd><dd class="sub">밝기 원시값</dd></div>
+      </dl>
+    </div>
+    <div class="step">
+      <h2>AI 판단</h2>
+      <div class="verdict"><span>토양</span><strong id="aiSoil">-</strong><meter id="aiSoilBar" min="0" max="1" aria-label="토양 판단 확신도"></meter><small id="aiSoilSub"></small></div>
+      <div class="verdict"><span>4번 핀</span><strong id="aiLamp">-</strong><meter id="aiLampBar" min="0" max="1" aria-label="4번 핀 판단 확신도"></meter><small id="aiLampSub"></small></div>
+    </div>
+    <div class="step">
+      <h2>아두이노 출력</h2>
+      <ul class="pins" id="pins">
+        <li data-pin="9"><i></i><b>9</b><span></span></li>
+        <li data-pin="10"><i></i><b>10</b><span></span></li>
+        <li data-pin="11"><i></i><b>11</b><span></span></li>
+        <li data-pin="4"><i></i><b>4</b><span></span></li>
+      </ul>
+      <p class="sub" id="ruleText"></p>
+    </div>
+  </section>
+
+  <div class="modes" role="group" aria-label="제어 모드">
+    <button data-mode="R">규칙 제어</button>
+    <button data-mode="A">AI 제어</button>
+    <button data-mode="S">모두 끄기</button>
+    <p id="modeText"></p>
+  </div>
+
+  <div class="columns">
+    <section class="charts">
+      <figure><figcaption>토양 수분 <span>점선: 원본 규칙 기준 600, 900</span></figcaption><canvas id="soilChart" role="img" aria-label="최근 10분 토양 수분 그래프"></canvas></figure>
+      <figure><figcaption>조도 <span>점선: 원본 규칙 기준 550, 650</span></figcaption><canvas id="lightChart" role="img" aria-label="최근 10분 조도 그래프"></canvas></figure>
+      <div id="sliders" class="sliders">
+        <h3>가상 센서 움직이기</h3>
+        <label>토양 <input type="range" id="demoSoil" min="0" max="1023" value="760"></label>
+        <label>조도 <input type="range" id="demoLight" min="0" max="1023" value="300"></label>
+      </div>
+      <h3>최근 알림</h3>
+      <ol id="log" class="log"></ol>
+    </section>
+
+    <section class="panel">
+      <div class="tabs" role="tablist">
+        <button role="tab" id="t-collect" aria-controls="collect" aria-selected="true">정답 모으기</button>
+        <button role="tab" id="t-learn" aria-controls="learn" aria-selected="false" tabindex="-1">학습</button>
+        <button role="tab" id="t-setup" aria-controls="setup" aria-selected="false" tabindex="-1">보정과 배선</button>
+        <button role="tab" id="t-compare" aria-controls="compare" aria-selected="false" tabindex="-1">비교</button>
+        <button role="tab" id="t-help" aria-controls="help" aria-selected="false" tabindex="-1">사용법</button>
+      </div>
+
+      <div role="tabpanel" id="collect" aria-labelledby="t-collect">
+        <p>버튼을 누르면 60초 동안 센서값에 정답이 붙습니다. 화면의 숫자가 아니라 흙과 식물을 직접 보고 고르세요.</p>
+        <h3>지금 흙은 어떤 상태인가요?</h3>
+        <div class="row" data-label="soil"><button data-value="DRY">건조</button><button data-value="OK">적정</button><button data-value="WET">과습</button><button data-value="" class="quiet">중지</button></div>
+        <p class="rec" id="recSoil"></p>
+        <h3>지금 4번 핀은 어떤 상태여야 하나요?</h3>
+        <div class="row" data-label="lamp"><button data-value="ON">HIGH</button><button data-value="OFF">LOW</button><button data-value="" class="quiet">중지</button></div>
+        <p class="rec" id="recLamp"></p>
+        <h3>기록</h3>
+        <p id="saved"></p>
+        <div class="row">
+          <button id="save">기록 멈추기</button><button id="export">CSV 내려받기</button>
+          <button id="import">CSV 불러오기</button><button id="clear" class="quiet">모두 지우기</button>
+          <input type="file" id="file" accept=".csv,text/csv" hidden>
+        </div>
+        <p class="sub" id="saveNote"></p>
+      </div>
+
+      <div role="tabpanel" id="learn" aria-labelledby="t-learn" hidden>
+        <p id="modelText"></p>
+        <div class="tableWrap"><table id="counts"></table></div>
+        <p class="sub">종류마다 60줄, 3구간이 최소입니다. 여러 날에 나눠 5구간 이상을 권합니다.</p>
+        <div class="row"><button id="train" class="primary">학습하기</button><button id="practice">연습 데이터 넣기</button><button id="recount" class="quiet">정답 수 새로 고침</button></div>
+        <progress id="progress" max="1" value="0" hidden aria-label="학습 진행"></progress>
+        <div id="trainResult"></div>
+      </div>
+
+      <div role="tabpanel" id="setup" aria-labelledby="t-setup" hidden>
+        <h3>토양 센서 보정</h3>
+        <p>센서를 마른 흙과 젖은 흙에 각각 꽂고 값이 멈추면 누르세요. 높은 값이 건조인지 과습인지 이때 정해집니다.</p>
+        <div class="row"><button data-calibrate="dry">지금이 마른 흙</button><button data-calibrate="wet">지금이 젖은 흙</button></div>
+        <p id="calibration" class="pre"></p>
+        <h3>핀에 연결된 장치</h3>
+        <p>핀을 6초 동안 켜 보고 무엇이 반응했는지 적으세요. 4번에 릴레이, 펌프, 220V 장치가 있다면 <strong>먼저 그 장치의 전원을 분리하세요.</strong></p>
+        <div id="wiring" class="wiring"></div>
+      </div>
+
+      <div role="tabpanel" id="compare" aria-labelledby="t-compare" hidden>
+        <div class="row"><button id="runCompare">비교하기</button></div>
+        <div id="compareResult"><p>학습한 뒤에 원본 규칙과 AI를 같은 정답으로 채점합니다.</p></div>
+      </div>
+
+      <div role="tabpanel" id="help" aria-labelledby="t-help" hidden>
+        <h3>보드 없이 둘러보기</h3>
+        <ol>
+          <li><b>학습</b>에서 연습 데이터를 넣고 학습합니다.</li>
+          <li><b>AI 제어</b>를 누릅니다.</li>
+          <li>가상 센서를 움직이며 AI와 원본 규칙의 차이를 봅니다.</li>
+        </ol>
+        <h3>실제 스마트팜에 연결하기</h3>
+        <ol>
+          <li>Arduino IDE로 <code>smartfarm_ai_compat.ino</code>를 UNO에 업로드하고 시리얼 모니터를 닫습니다.</li>
+          <li>PC의 Chrome이나 Edge에서 <b>아두이노 연결</b>을 누르고 포트를 고릅니다.</li>
+          <li><b>보정과 배선</b>을 마친 뒤 여러 날에 걸쳐 정답을 모읍니다.</li>
+          <li>학습하고 <b>AI 제어</b>를 켭니다. 쓰는 동안 이 탭을 열어 두세요.</li>
+        </ol>
+        <h3>안전장치</h3>
+        <p>AI 제어 중에 웹페이지가 닫히면 아두이노가 약 5초 뒤 원본 규칙으로 돌아갑니다. 확신이 낮거나 학습하지 않은 값이면 그 항목만 규칙을 씁니다.</p>
+        <h3>알 수 없는 것</h3>
+        <p>센서 두 개로는 작물의 생육 상태, 실제 수분 함량(%), 온도, 양분, 병해충을 알 수 없습니다. AI의 "건조, 적정, 과습"은 정답을 붙인 사람의 판단을 배운 결과입니다.</p>
+      </div>
+    </section>
+  </div>
+</main>
+<footer><p>측정값은 이 브라우저에만 저장되며 서버로 보내지 않습니다.</p></footer>
+<script src="script.js"></script>
+</body>
+</html>
